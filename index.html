@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>10日間 降雪予報</title>
-<meta name="description" content="ECMWF・GFS・気象庁・ICON・GEMの複数モデルから10日先までの降雪・積雪・気温・風・雨雪判別と上空寒気(850hPa/500hPa)を表示する降雪予報アプリ">
+<meta name="description" content="ECMWF・GFS・気象庁・ICON・GEMの複数モデルから10日先までの降雪・積雪・気温・風・雨雪判別、全国の降雪量を棒グラフで示す地図、上空寒気(850hPa/500hPa)を表示する降雪予報アプリ">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg">
@@ -95,10 +95,23 @@ thead th{font-size:13px;color:var(--mute)}
 .ul{margin:6px 0;padding-left:18px;font-size:14px}
 .lbl{background:none;border:0;font-size:12px;font-weight:700;color:#000;text-shadow:0 0 3px #fff,0 0 3px #fff;white-space:nowrap}
 .err{color:var(--warn);font-size:14px}
+#smap{height:620px;border-radius:14px;border:1px solid var(--line);z-index:0}
+.sb{pointer-events:auto}
+.sbw{width:100%;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer}
+.sbl{font-size:11px;font-weight:900;color:#0f2a4a;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;white-space:nowrap;line-height:1.1}
+.sbb{display:flex;align-items:flex-end;gap:1px}
+.sbs,.sbr{width:8px;border-radius:2px 2px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.85);transition:height .25s}
+.sbs{background:#1e88e5}.sbr{background:#2e9e7f}
+.sbd{width:6px;height:6px;border-radius:50%;background:#0f2a4a;border:1px solid #fff}
+.sbw.cur .sbd{width:10px;height:10px;background:#c62828}
+.sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;align-items:center}
+.sw{display:inline-block;width:10px;height:14px;border-radius:2px;margin-right:4px;vertical-align:-2px}.sw.s{background:#1e88e5}.sw.r{background:#2e9e7f}
+#stime{font-size:20px;font-weight:900}
+#srank li{cursor:pointer}
 footer{padding:24px max(4vw,16px) 40px;font-size:13px;color:var(--mute)}
 footer a{color:var(--accent)}
 .hidden{display:none!important}
-@media(max-width:900px){.hero,.mapgrid{grid-template-columns:minmax(0,1fr)}.days{grid-template-columns:repeat(5,minmax(0,1fr))}#map{height:440px}}
+@media(max-width:900px){.hero,.mapgrid{grid-template-columns:minmax(0,1fr)}.days{grid-template-columns:repeat(5,minmax(0,1fr))}#map{height:440px}#smap{height:520px}}
 @media(max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.kv{grid-template-columns:repeat(2,minmax(0,1fr))}.fig{height:300px}table{font-size:13px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -148,6 +161,41 @@ footer a{color:var(--accent)}
   <h2>10日間の日別予報</h2>
   <p class="sub">棒は日降雪量（モデル平均）。気温は最高/最低、風は最大瞬間風速。</p>
   <div class="days" id="days"></div>
+</div></section>
+
+<section class="band" style="padding-top:0" id="snowmap"><div class="wrap">
+  <h2>降雪予報マップ</h2>
+  <p class="sub">全国の主要都市・スキー場の降雪量を棒グラフで表示します。スライダーで時刻を動かすと棒グラフが連動して更新されます。棒をタップするとその地点の詳細予報に切り替わります。</p>
+  <div class="mapgrid">
+    <div id="smap"></div>
+    <div class="mapctl card">
+      <label>表示
+        <select id="smode">
+          <option value="6">6時間降雪量（表示時刻まで）</option>
+          <option value="12">12時間降雪量</option>
+          <option value="24" selected>24時間降雪量</option>
+          <option value="48">48時間降雪量</option>
+          <option value="cum">現在からの積算降雪量</option>
+          <option value="depth">予想積雪深</option>
+        </select></label>
+      <label>モデル
+        <select id="smodel">
+          <option value="avg">5モデル平均</option>
+          <option value="ecmwf_ifs025">ECMWF</option>
+          <option value="gfs_seamless">GFS</option>
+          <option value="jma_seamless">気象庁</option>
+          <option value="icon_seamless">ICON</option>
+          <option value="gem_seamless">GEM</option>
+        </select></label>
+      <div id="stime">—</div>
+      <div class="note" id="sspan"></div>
+      <input type="range" id="sslider" min="0" max="0" value="0" aria-label="予報時刻">
+      <div class="row"><button type="button" id="sprev" class="ghost" style="color:var(--ink)">◀ 3h</button><button type="button" id="splay">再生</button><button type="button" id="snext" class="ghost" style="color:var(--ink)">3h ▶</button></div>
+      <div class="sleg"><span><i class="sw s"></i>降雪 cm</span><span><i class="sw r"></i>雨 mm</span><span id="sscale"></span></div><div class="note">雨の棒は降雪と同じ目盛り（1mm＝1cm相当の高さ）で、最大の高さで頭打ちにします。</div>
+      <div><b>多い地点</b><ol id="srank" class="ul"></ol></div>
+      <div id="sstat" class="note"></div>
+    </div>
+  </div>
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="wrap">

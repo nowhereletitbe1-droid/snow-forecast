@@ -124,7 +124,8 @@ async function load(){
   build(raw);
   const any = Object.values(raw)[0];
   status(`${loc.name}（${loc.lat.toFixed(3)}, ${loc.lon.toFixed(3)}・モデル標高 ${Math.round(any.elevation)}m）取得 ${new Date().toLocaleString('ja-JP')}` + (fails.length ? `　取得失敗: ${fails.join(', ')}` : ''));
-  loadGrid();
+  if(seen.coldmap) loadGrid();
+  if(seen.snowmap) drawSnow();
 }
 
 /* ---------- 統合 ---------- */
@@ -504,7 +505,132 @@ $('mplay').addEventListener('click', () => {
   playT = setInterval(() => { gIdx = (gIdx + 1) % gTimes.length; $('mslider').value = gIdx; drawGrid(); }, 700);
 });
 
-let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => map && map.invalidateSize(), 200); });
-setInterval(() => load(), 60*60*1000); // 1時間ごとに自動更新
+/* ---------- 降雪予報マップ（棒グラフ） ---------- */
+const SPTS = [
+  ['稚内',45.415,141.673],['旭川',43.771,142.365],['網走',44.020,144.273],['札幌',43.062,141.354],['倶知安',42.901,140.759],
+  ['帯広',42.924,143.196],['釧路',42.985,144.381],['函館',41.769,140.729],['青森',40.822,140.747],['酸ヶ湯',40.648,140.848],
+  ['秋田',39.720,140.103],['盛岡',39.702,141.154],['山形',38.240,140.363],['蔵王',38.170,140.396],['仙台',38.268,140.872],
+  ['会津若松',37.495,139.930],['福島',37.750,140.468],['新潟',37.916,139.036],['長岡',37.446,138.851],['上越',37.148,138.236],
+  ['湯沢',36.936,138.811],['みなかみ',36.678,138.999],['日光',36.750,139.599],['宇都宮',36.555,139.883],['前橋',36.391,139.061],
+  ['軽井沢',36.348,138.597],['志賀高原',36.718,138.493],['長野',36.651,138.181],['白馬',36.698,137.862],['松本',36.238,137.972],
+  ['東京',35.681,139.767],['甲府',35.662,138.568],['富山',36.695,137.214],['金沢',36.561,136.656],['白山',36.250,136.900],
+  ['福井',36.064,136.219],['高山',36.146,137.252],['岐阜',35.423,136.760],['名古屋',35.181,136.906],['彦根',35.274,136.260],
+  ['京都',35.011,135.768],['大阪',34.694,135.502],['豊岡',35.544,134.820],['鳥取',35.501,134.238],['大山',35.371,133.546],
+  ['松江',35.468,133.049],['広島',34.396,132.459],['高松',34.340,134.043],['福岡',33.590,130.402],['熊本',32.803,130.708],['鹿児島',31.596,130.557],
+];
+const SV = ['snowfall','rain','snow_depth'];
+const snowCache = {};
+let smap = null, sMarks = [], S = null, sIdx = 0, sPlay = null;
+async function fetchSnowModel(model){
+  const p = new URLSearchParams({latitude:SPTS.map(q => q[1]).join(','), longitude:SPTS.map(q => q[2]).join(','),
+    hourly:SV.join(','), models:model, past_days:2, forecast_days:11, timezone:'Asia/Tokyo'});
+  const j = await getJSON(`${API}?${p}`);
+  const arr = Array.isArray(j) ? j : [j];
+  return arr.map(o => { const r = {time:o.hourly.time}; for(const v of SV) r[v] = o.hourly[v] ?? o.hourly[v+'_'+model] ?? []; return r; });
+}
+async function loadSnowMap(){
+  initSnowMap();
+  const sel = $('smodel').value;
+  if(!snowCache[sel]){
+    $('sstat').textContent = '全国の予報データを取得中…';
+    const ids = sel === 'avg' ? MODELS.map(m => m.id) : [sel];
+    const res = await Promise.allSettled(ids.map(fetchSnowModel));
+    const ok = res.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if(!ok.length){ $('sstat').textContent = why(res.map(r => r.reason)); return; }
+    const times = ok[0][0].time;
+    const pts = SPTS.map((_,k) => {
+      const o = {};
+      for(const v of SV) o[v] = times.map((t,i) => mean(ok.map(m => m[k][v][i])));
+      o.snow_depth = o.snow_depth.map(v => v == null ? null : v*100);
+      return o;
+    });
+    const nowS = new Date(Date.now() + 9*3600e3).toISOString().slice(0,13);
+    let now = 0; times.forEach((t,i) => { if(t.slice(0,13) <= nowS) now = i; });
+    snowCache[sel] = {times, pts, now, models: ok.length, at: Date.now()};
+    $('sstat').textContent = `${ok.length}モデル${sel === 'avg' ? '平均' : ''}・${SPTS.length}地点・時刻は日本時間`;
+  }
+  S = snowCache[sel];
+  const steps = Math.floor((S.times.length - 1 - S.now)/3);
+  $('sslider').max = steps;
+  if(!loadSnowMap.done){ sIdx = Math.min(steps, 8); loadSnowMap.done = true; } // 初期表示: 24時間後
+  sIdx = Math.min(sIdx, steps); $('sslider').value = sIdx;
+  S.scale = {}; drawSnow();
+}
+function sVal(p, i, mode){
+  if(mode === 'depth') return {s: p.snow_depth[i], r: null};
+  const a = mode === 'cum' ? S.now + 1 : Math.max(0, i + 1 - +mode);
+  if(i < a) return {s: 0, r: 0};
+  return {s: sum(p.snowfall.slice(a, i+1)), r: sum(p.rain.slice(a, i+1))};
+}
+function sScale(mode){ // 期間を通した最大値で棒の高さを固定（アニメーション時に比較しやすく）
+  if(S.scale[mode]) return S.scale[mode];
+  let mx = 0;
+  for(let i = S.now; i < S.times.length; i += 3) for(const p of S.pts){ const v = sVal(p, i, mode); mx = Math.max(mx, v.s || 0); }
+  return S.scale[mode] = Math.max(mode === 'depth' ? 50 : 10, mx);
+}
+function initSnowMap(){
+  if(smap || !window.L) return;
+  smap = L.map('smap', {zoomSnap:0.5, minZoom:4, maxBounds:[[22,118],[50,156]]}).setView([37.5, 137.5], 5);
+  L.tileLayer(tileUrl(), {attribution:'© OpenStreetMap contributors © CARTO', subdomains:'abcd', maxZoom:10}).addTo(smap);
+  const H = 150;
+  sMarks = SPTS.map((q,k) => {
+    const html = `<div class="sbw"><span class="sbl"></span><div class="sbb"><div class="sbs"></div><div class="sbr"></div></div><div class="sbd"></div></div>`;
+    const m = L.marker([q[1], q[2]], {icon:L.divIcon({className:'sb', html, iconSize:[40,H], iconAnchor:[20,H-4]}), title:q[0], riseOnHover:true}).addTo(smap);
+    m.on('click', () => { setLoc({name:q[0], lat:q[1], lon:q[2]}); scrollTo({top:0, behavior:'smooth'}); });
+    return m;
+  });
+  smap.on('zoomend', drawSnow);
+}
+function drawSnow(){
+  if(!smap || !S) return;
+  const mode = $('smode').value, i = S.now + sIdx*3, t = S.times[i];
+  const dt = new Date(t.slice(0,10)+'T12:00:00Z'), rel = sIdx*3;
+  $('stime').textContent = `${+t.slice(5,7)}/${+t.slice(8,10)}(${WD[dt.getUTCDay()]}) ${+t.slice(11,13)}時（+${rel}h）`;
+  const fmt = s => `${+s.slice(5,7)}/${+s.slice(8,10)} ${+s.slice(11,13)}時`;
+  $('sspan').textContent = mode === 'depth' ? 'この時刻の予想積雪深（モデル値）'
+    : mode === 'cum' ? `現在（${fmt(S.times[S.now])}）からこの時刻までの合計`
+    : `${fmt(S.times[Math.max(0, i - +mode)])} 〜 ${fmt(t)} の${mode}時間合計`;
+  const mx = sScale(mode), px = 110/mx, showAll = smap.getZoom() >= 6;
+  $('sscale').textContent = `棒の最大 = ${f1(mx)}${mode === 'depth' ? 'cm' : ''}`;
+  const vals = S.pts.map(p => sVal(p, i, mode));
+  const lk = key();
+  sMarks.forEach((m,k) => {
+    const el = m.getElement(); if(!el) return; const v = vals[k];
+    const hs = (v.s||0) >= 0.05 ? Math.max(2, v.s*px) : 0, hr = mode !== 'depth' && (v.r||0) >= 0.05 ? Math.min(120, Math.max(2, v.r*px)) : 0;
+    const bs = el.querySelector('.sbs'), br = el.querySelector('.sbr');
+    bs.style.height = hs + 'px'; bs.style.visibility = hs ? 'visible' : 'hidden';
+    br.style.height = hr + 'px'; br.style.visibility = hr ? 'visible' : 'hidden';
+    br.title = hr ? `雨 ${f1(v.r)}mm` : '';
+    const big = (v.s||0) >= (mode === 'depth' ? 1 : 0.5);
+    el.querySelector('.sbl').textContent = v.s == null ? '' : big && (showAll || v.s >= Math.max(1, mx*0.15)) ? f1(v.s) : '';
+    el.querySelector('.sbw').classList.toggle('cur', SPTS[k][1].toFixed(2)+','+SPTS[k][2].toFixed(2) === lk);
+    m.setZIndexOffset(Math.round((v.s||0)*10));
+  });
+  const rank = vals.map((v,k) => [k, v.s || 0]).filter(r => r[1] > 0).sort((a,b) => b[1]-a[1]).slice(0,5);
+  $('srank').innerHTML = rank.length ? rank.map(([k,v]) => `<li data-k="${k}">${esc(SPTS[k][0])}　<b>${f1(v)}cm</b></li>`).join('') : '<li>降雪なし</li>';
+}
+$('srank').addEventListener('click', e => { const li = e.target.closest('li[data-k]'); if(!li) return; const q = SPTS[+li.dataset.k]; smap.setView([q[1], q[2]], 7); });
+$('sslider').addEventListener('input', () => { sIdx = +$('sslider').value; drawSnow(); });
+$('sprev').addEventListener('click', () => { sIdx = Math.max(0, sIdx-1); $('sslider').value = sIdx; drawSnow(); });
+$('snext').addEventListener('click', () => { sIdx = Math.min(+$('sslider').max, sIdx+1); $('sslider').value = sIdx; drawSnow(); });
+$('smode').addEventListener('change', drawSnow);
+$('smodel').addEventListener('change', loadSnowMap);
+$('splay').addEventListener('click', () => {
+  if(sPlay){ clearInterval(sPlay); sPlay = null; $('splay').textContent = '再生'; return; }
+  $('splay').textContent = '停止';
+  sPlay = setInterval(() => { sIdx = sIdx >= +$('sslider').max ? 0 : sIdx + 1; $('sslider').value = sIdx; drawSnow(); }, 600);
+});
+
+/* 地図は画面に入ったときに読み込む（API回数の節約） */
+const seen = {};
+const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  if(!e.isIntersecting || seen[e.target.id]) return; seen[e.target.id] = true;
+  e.target.id === 'snowmap' ? loadSnowMap() : loadGrid();
+}), {rootMargin:'300px'}) : null;
+if(io){ io.observe($('snowmap')); io.observe($('map').closest('section')); $('map').closest('section').id = 'coldmap'; }
+else { seen.snowmap = seen.coldmap = true; loadSnowMap(); loadGrid(); }
+
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { map && map.invalidateSize(); smap && smap.invalidateSize(); }, 200); });
+setInterval(() => { for(const k in snowCache) delete snowCache[k]; for(const k in gridCache) delete gridCache[k]; load(); if(seen.snowmap) loadSnowMap(); }, 60*60*1000); // 1時間ごとに自動更新
 load();
 }
