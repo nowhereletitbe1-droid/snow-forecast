@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>10日間 降雪予報</title>
+<meta name="description" content="ECMWF・GFS・気象庁・ICON・GEMの複数モデルから10日先までの降雪・積雪・気温・風・雨雪判別と上空寒気(850hPa/500hPa)を表示する降雪予報アプリ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#0f2a4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lib/leaflet.css">
+<style>
+/*
+VOICE: 冷静で正確な山岳天気の掲示板。数字が主役。
+IDEA: スキー場のパトロール小屋に貼られる「降雪ボード」— 積雪計と時間帯別の降雪量。
+PICTURE: 大きな積雪深と、今後/直近の降雪タイル、10日間の雪柱、上空寒気マップ。
+COLOUR and TYPE: 雪白 + 深い藍(#0f2a4a) + 氷の青アクセント(#1e88e5)、雨は緑がかった灰青、Zen Kaku Gothic New。
+LAYOUT: 上部に地点選択、続いて現在値・今後・直近・10日・グラフ・モデル比較・寒気マップの順に縦積み。
+*/
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f9fc,#0a1626);--card:light-dark(#ffffff,#10223a);--ink:light-dark(#0f2a4a,#e8f0fa);
+--mute:light-dark(#5a6f88,#9db1c9);--line:light-dark(#dbe4ee,#22395a);--accent:light-dark(#1565c0,#64b5f6);
+--snow:light-dark(#1e88e5,#7cc4ff);--rain:light-dark(#2e7d6b,#62c2a8);--mix:light-dark(#8e5bd0,#c39cf5);--warn:light-dark(#c62828,#ff8a80);
+--band:light-dark(#0f2a4a,#061021);--bandink:#f2f7fd}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:var(--bandink);padding:18px max(4vw,16px) 20px}
+h1{margin:0 0 12px;font-size:clamp(24px,3.4vw,34px);line-height:1.1;font-weight:900}
+h1 small{font-size:14px;font-weight:400;opacity:.75;margin-left:10px}
+h2{font-size:22px;margin:0 0 4px;line-height:1.2}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding:24px max(4vw,16px)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,select,button{font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--line);min-height:44px;padding:8px 12px;background:var(--card);color:var(--ink)}
+header input,header select{background:#fff;color:#0f2a4a;border-color:#fff}
+button{cursor:pointer;background:var(--accent);color:#fff;border:0;font-weight:700}
+button.ghost{background:transparent;border:1px solid currentColor;color:inherit;font-weight:400}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #90caf9;outline-offset:2px}
+#q{flex:1 1 220px}#elev{width:130px}
+.presets{margin-top:10px}.presets button{min-height:36px;padding:4px 12px;font-size:14px}
+.models{margin-top:10px;font-size:14px;gap:6px 14px}.models label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.models input{min-height:auto;width:18px;height:18px}
+#results{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+#results button{background:#fff;color:#0f2a4a;text-align:left;font-weight:400}
+#status{font-size:14px;margin-top:8px;opacity:.9}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:20px;align-items:stretch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.big{font-size:clamp(56px,9vw,96px);font-weight:900;line-height:1;letter-spacing:-.02em}
+.big small{font-size:.32em;font-weight:700;margin-left:4px}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.kv div{border-top:1px solid var(--line);padding-top:8px}
+.kv b{display:block;font-size:22px;white-space:nowrap}.kv span{font-size:13px;color:var(--mute)}
+.obs{margin-top:14px;font-size:14px;color:var(--mute)}.obs input{width:110px;min-height:38px;padding:6px 8px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile .h{font-size:14px;color:var(--mute)}
+.tile .v{font-size:clamp(28px,4vw,40px);font-weight:900;line-height:1.1;white-space:nowrap}
+.tile .v small{font-size:15px;font-weight:700}
+.tile .r{font-size:13px;color:var(--mute)}
+.tile .t{margin-top:6px;font-size:13px;display:flex;flex-wrap:wrap;gap:4px 10px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:700;color:#fff;white-space:nowrap}
+.p-snow{background:var(--snow)}.p-mix{background:var(--mix)}.p-rain{background:var(--rain)}.p-none{background:var(--mute)}
+.grp{margin-top:18px}.grp h3{font-size:16px;margin:0 0 8px}
+.days{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.day{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 6px;text-align:center;font-size:13px;display:flex;flex-direction:column;gap:3px}
+.day .d{font-weight:700;font-size:14px}.day .sat{color:#1565c0}.day .sun{color:var(--warn)}
+.day .col{height:110px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--line)}
+.day .col i{display:block;width:60%;background:var(--snow);border-radius:6px 6px 0 0;min-height:2px}
+.day .sv{font-size:20px;font-weight:900;white-space:nowrap}.day .sv small{font-size:12px}
+.day .tmp{white-space:nowrap}.day .mx{color:var(--warn)}.day .mn{color:var(--accent)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tabs button{background:var(--card);color:var(--ink);border:1px solid var(--line);font-weight:700}
+.tabs button[aria-selected=true]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.fig{position:relative;height:360px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--card)}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--card)}
+thead th{font-size:13px;color:var(--mute)}
+.mapgrid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:16px}
+#map{height:560px;border-radius:14px;border:1px solid var(--line);z-index:0}
+.legend{display:flex;height:14px;border-radius:4px;overflow:hidden;margin:6px 0 2px}
+.legend i{flex:1}
+.lgl{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.mapctl{display:flex;flex-direction:column;gap:10px;font-size:14px}
+.mapctl input[type=range]{width:100%;padding:0}
+#mtime{font-size:20px;font-weight:900}
+.note{font-size:13px;color:var(--mute)}
+.ul{margin:6px 0;padding-left:18px;font-size:14px}
+.lbl{background:none;border:0;font-size:12px;font-weight:700;color:#000;text-shadow:0 0 3px #fff,0 0 3px #fff;white-space:nowrap}
+.err{color:var(--warn);font-size:14px}
+footer{padding:24px max(4vw,16px) 40px;font-size:13px;color:var(--mute)}
+footer a{color:var(--accent)}
+.hidden{display:none!important}
+@media(max-width:900px){.hero,.mapgrid{grid-template-columns:minmax(0,1fr)}.days{grid-template-columns:repeat(5,minmax(0,1fr))}#map{height:440px}}
+@media(max-width:600px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.kv{grid-template-columns:repeat(2,minmax(0,1fr))}.fig{height:300px}table{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>10日間 降雪予報<small>複数の数値予報モデルを統合</small></h1>
+  <form id="sf" class="row" autocomplete="off">
+    <input id="q" type="search" placeholder="地名・スキー場名で検索（例: 倶知安, 白馬）" aria-label="地点検索">
+    <input id="elev" type="number" placeholder="標高 m (自動)" aria-label="標高（空欄で自動）">
+    <button type="submit">検索</button>
+    <button type="button" id="geo" class="ghost">現在地</button>
+    <button type="button" id="reload" class="ghost">更新</button>
+  </form>
+  <div id="results"></div>
+  <div class="row presets" id="presets"></div>
+  <div class="row models" id="models"></div>
+  <div id="status">地点を選んでください</div>
+</div></header>
+
+<main>
+<section class="band"><div class="wrap">
+  <div class="hero">
+    <div class="card">
+      <div class="sub" id="place">—</div>
+      <div class="h" style="font-size:14px;color:var(--mute)">現在の積雪深</div>
+      <div class="big" id="depth">—<small>cm</small></div>
+      <div class="note" id="depthNote"></div>
+      <div class="kv">
+        <div><b id="nT">—</b><span>気温</span></div>
+        <div><b id="nW">—</b><span>風速 / 最大瞬間</span></div>
+        <div><b id="nP">—</b><span>現在の降水</span></div>
+        <div><b id="n850">—</b><span>850hPa 気温</span></div>
+        <div><b id="n500">—</b><span>500hPa 気温</span></div>
+        <div><b id="nFz">—</b><span>0℃高度</span></div>
+      </div>
+      <div class="obs"><label>実測の積雪深で補正: <input id="obs" type="number" min="0" step="1" placeholder="cm"></label> <span>（入力すると積雪予測の基準になります）</span></div>
+    </div>
+    <div>
+      <div class="grp" style="margin-top:0"><h3>今後の降雪予報</h3><div class="tiles" id="fut"></div></div>
+      <div class="grp"><h3>直近の降雪と積雪の変化（モデル解析値）</h3><div class="tiles" id="past"></div></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>10日間の日別予報</h2>
+  <p class="sub">棒は日降雪量（モデル平均）。気温は最高/最低、風は最大瞬間風速。</p>
+  <div class="days" id="days"></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>時系列グラフ</h2>
+  <p class="sub">縦線が現在時刻。左側の網掛けは直近48時間（解析値）。</p>
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-c="pr" aria-selected="true">降雪・降雨</button>
+    <button role="tab" data-c="sd" aria-selected="false">積雪深</button>
+    <button role="tab" data-c="tp" aria-selected="false">気温・上空寒気</button>
+    <button role="tab" data-c="wd" aria-selected="false">風</button>
+  </div>
+  <div class="card"><div class="fig"><canvas id="chart"></canvas></div><div class="note" id="chartNote"></div></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>モデル別 日降雪量 (cm)</h2>
+  <p class="sub">モデル間の差が大きい日は予報の確度が低めです。「判別式」は降水量×雨雪判別×雪水比から独自に推定した参考値。</p>
+  <div class="scroll"><table id="mt"></table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>上空の寒気（気象図）</h2>
+  <p class="sub">数値予報モデルの格子点値から作図した予想図。地図をクリックすると、その地点の値の確認と予報地点の切替ができます。</p>
+  <div class="mapgrid">
+    <div id="map"></div>
+    <div class="mapctl card">
+      <label>要素
+        <select id="mlayer">
+          <option value="t850">850hPa 気温（約1500m）</option>
+          <option value="t500">500hPa 気温（約5500m）</option>
+          <option value="z500">500hPa 高度 + 気温</option>
+        </select></label>
+      <label>モデル
+        <select id="mmodel">
+          <option value="gfs_seamless">GFS (NOAA)</option>
+          <option value="ecmwf_ifs025">ECMWF IFS</option>
+          <option value="icon_seamless">ICON (DWD)</option>
+          <option value="gem_seamless">GEM (カナダ)</option>
+        </select></label>
+      <div id="mtime">—</div>
+      <input type="range" id="mslider" min="0" max="0" value="0" aria-label="予報時刻">
+      <div class="row"><button type="button" id="mprev" class="ghost" style="color:var(--ink)">◀ 6h</button><button type="button" id="mplay">再生</button><button type="button" id="mnext" class="ghost" style="color:var(--ink)">6h ▶</button></div>
+      <div><div class="legend" id="mleg"></div><div class="lgl" id="mlegl"></div></div>
+      <div id="mval" style="font-weight:700"></div>
+      <div id="mkey" class="note"></div>
+      <div id="mstat" class="note"></div>
+      <div class="note">公式の高層天気図: <a href="https://www.jma.go.jp/bosai/numericmap/" target="_blank" rel="noopener">気象庁 数値予報天気図</a> ・ <a href="https://www.jma.go.jp/bosai/weather_map/" target="_blank" rel="noopener">気象庁 天気図</a></div>
+    </div>
+  </div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p>データ: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（ECMWF, NOAA GFS, 気象庁 GSM/MSM, DWD ICON, ECCC GEM を配信）CC BY 4.0。地図: © OpenStreetMap contributors, © CARTO。</p>
+  <p>降雪量はモデルの値（降水量から換算、雪水比 約1cm/mm）。積雪深はECMWF/GFS/ICON等が出力するモデル積雪で、実際の積雪とずれることがあります。実測値を入力すると増減分のみをモデルから適用します。雨雪判別は地上気温と湿度による降雪確率式 p = 1/(1+exp(−22+2.7T+0.2RH)) を使用。防災上の判断は気象庁の発表を確認してください。</p>
+</div></footer>
+
+<script src="lib/chart.umd.min.js"></script>
+<script src="lib/leaflet.js"></script>
+<script src="lib/d3.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
