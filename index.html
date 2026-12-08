@@ -107,6 +107,8 @@ thead th{font-size:13px;color:var(--mute)}
 .sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;align-items:center}
 .sw{display:inline-block;width:10px;height:14px;border-radius:2px;margin-right:4px;vertical-align:-2px}.sw.s{background:#1e88e5}.sw.r{background:#2e9e7f}
 #stime{font-size:20px;font-weight:900}
+.tctl{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.mapctl input[type=range]{height:32px}
 #srank li{cursor:pointer}
 :root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
@@ -171,6 +173,12 @@ footer a{color:var(--accent)}
   <div class="mapgrid">
     <div id="smap"></div>
     <div class="mapctl card">
+      <div class="tctl">
+      <div id="stime">—</div>
+      <div class="note" id="sspan"></div>
+      <input type="range" id="sslider" min="0" max="0" value="0" aria-label="予報時刻">
+      <div class="row"><button type="button" id="sprev" class="ghost" style="color:var(--ink)">◀ 3h</button><button type="button" id="splay">再生</button><button type="button" id="snext" class="ghost" style="color:var(--ink)">3h ▶</button></div>
+      </div>
       <label>表示
         <select id="smode">
           <option value="6">6時間降雪量（表示時刻まで）</option>
@@ -189,10 +197,6 @@ footer a{color:var(--accent)}
           <option value="icon_seamless">ICON</option>
           <option value="gem_seamless">GEM</option>
         </select></label>
-      <div id="stime">—</div>
-      <div class="note" id="sspan"></div>
-      <input type="range" id="sslider" min="0" max="0" value="0" aria-label="予報時刻">
-      <div class="row"><button type="button" id="sprev" class="ghost" style="color:var(--ink)">◀ 3h</button><button type="button" id="splay">再生</button><button type="button" id="snext" class="ghost" style="color:var(--ink)">3h ▶</button></div>
       <div class="sleg"><span><i class="sw s"></i>降雪 cm</span><span><i class="sw r"></i>雨 mm</span><span id="sscale"></span></div><div class="note">雨の棒（細い緑）は降雪とは別の目盛りで、低めに描いています。</div>
       <div><b>多い地点</b><ol id="srank" class="ul"></ol></div>
       <div id="sstat" class="note"></div>
@@ -224,6 +228,11 @@ footer a{color:var(--accent)}
   <div class="mapgrid">
     <div id="map"></div>
     <div class="mapctl card">
+      <div class="tctl">
+      <div id="mtime">—</div>
+      <input type="range" id="mslider" min="0" max="0" value="0" aria-label="予報時刻">
+      <div class="row"><button type="button" id="mprev" class="ghost" style="color:var(--ink)">◀ 6h</button><button type="button" id="mplay">再生</button><button type="button" id="mnext" class="ghost" style="color:var(--ink)">6h ▶</button></div>
+      </div>
       <label>要素
         <select id="mlayer">
           <option value="t850">850hPa 気温（約1500m）</option>
@@ -237,9 +246,6 @@ footer a{color:var(--accent)}
           <option value="icon_seamless">ICON (DWD)</option>
           <option value="gem_seamless">GEM (カナダ)</option>
         </select></label>
-      <div id="mtime">—</div>
-      <input type="range" id="mslider" min="0" max="0" value="0" aria-label="予報時刻">
-      <div class="row"><button type="button" id="mprev" class="ghost" style="color:var(--ink)">◀ 6h</button><button type="button" id="mplay">再生</button><button type="button" id="mnext" class="ghost" style="color:var(--ink)">6h ▶</button></div>
       <div><div class="legend" id="mleg"></div><div class="lgl" id="mlegl"></div></div>
       <div id="mval" style="font-weight:700"></div>
       <div id="mkey" class="note"></div>
