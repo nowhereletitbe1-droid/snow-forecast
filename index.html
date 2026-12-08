@@ -101,13 +101,15 @@ thead th{font-size:13px;color:var(--mute)}
 .sbl{font-size:11px;font-weight:900;color:#0f2a4a;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff;white-space:nowrap;line-height:1.1}
 .sbb{display:flex;align-items:flex-end;gap:1px}
 .sbs,.sbr{width:8px;border-radius:2px 2px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.85);transition:height .25s}
-.sbs{background:#1e88e5}.sbr{background:#2e9e7f}
+.sbs{background:#1e88e5}.sbr{background:#2e9e7f;width:5px;opacity:.75}
 .sbd{width:6px;height:6px;border-radius:50%;background:#0f2a4a;border:1px solid #fff}
 .sbw.cur .sbd{width:10px;height:10px;background:#c62828}
 .sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;align-items:center}
 .sw{display:inline-block;width:10px;height:14px;border-radius:2px;margin-right:4px;vertical-align:-2px}.sw.s{background:#1e88e5}.sw.r{background:#2e9e7f}
 #stime{font-size:20px;font-weight:900}
 #srank li{cursor:pointer}
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
 footer{padding:24px max(4vw,16px) 40px;font-size:13px;color:var(--mute)}
 footer a{color:var(--accent)}
 .hidden{display:none!important}
@@ -191,7 +193,7 @@ footer a{color:var(--accent)}
       <div class="note" id="sspan"></div>
       <input type="range" id="sslider" min="0" max="0" value="0" aria-label="予報時刻">
       <div class="row"><button type="button" id="sprev" class="ghost" style="color:var(--ink)">◀ 3h</button><button type="button" id="splay">再生</button><button type="button" id="snext" class="ghost" style="color:var(--ink)">3h ▶</button></div>
-      <div class="sleg"><span><i class="sw s"></i>降雪 cm</span><span><i class="sw r"></i>雨 mm</span><span id="sscale"></span></div><div class="note">雨の棒は降雪と同じ目盛り（1mm＝1cm相当の高さ）で、最大の高さで頭打ちにします。</div>
+      <div class="sleg"><span><i class="sw s"></i>降雪 cm</span><span><i class="sw r"></i>雨 mm</span><span id="sscale"></span></div><div class="note">雨の棒（細い緑）は降雪とは別の目盛りで、低めに描いています。</div>
       <div><b>多い地点</b><ol id="srank" class="ul"></ol></div>
       <div id="sstat" class="note"></div>
     </div>
@@ -249,7 +251,7 @@ footer a{color:var(--accent)}
 </main>
 
 <footer><div class="wrap">
-  <p>データ: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（ECMWF, NOAA GFS, 気象庁 GSM/MSM, DWD ICON, ECCC GEM を配信）CC BY 4.0。地図: © OpenStreetMap contributors, © CARTO。</p>
+  <p>データ: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（ECMWF, NOAA GFS, 気象庁 GSM/MSM, DWD ICON, ECCC GEM を配信）CC BY 4.0。地図: 地理院タイル（国土地理院）、© OpenStreetMap contributors。</p>
   <p>降雪量はモデルの値（降水量から換算、雪水比 約1cm/mm）。積雪深はECMWF/GFS/ICON等が出力するモデル積雪で、実際の積雪とずれることがあります。実測値を入力すると増減分のみをモデルから適用します。雨雪判別は地上気温と湿度による降雪確率式 p = 1/(1+exp(−22+2.7T+0.2RH)) を使用。防災上の判断は気象庁の発表を確認してください。</p>
 </div></footer>
 

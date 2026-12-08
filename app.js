@@ -347,7 +347,7 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('button');
   tab = b.dataset.c; $('tabs').querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', x === b)); renderChart(); });
 
 /* ---------- 寒気マップ ---------- */
-const G = {lat0:24, lat1:50, lon0:118, lon1:154, step:2};
+const G = {lat0:20, lat1:52.5, lon0:114, lon1:159, step:2.5};
 G.nx = (G.lon1-G.lon0)/G.step+1; G.ny = (G.lat1-G.lat0)/G.step+1;
 const LAYERS = {
   t850:{v:'temperature_850hPa', lo:-36, hi:24, step:3, keys:[-6,-12,-18,-24], name:'850hPa 気温', unit:'℃',
@@ -359,12 +359,21 @@ const LAYERS = {
 };
 const gridCache = {};
 let map = null, gLayer = null, locMarker = null, gTimes = [], gIdx = 0, playT = null, gNowIdx = 0;
-const tileUrl = () => (matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light') || document.documentElement.dataset.theme === 'dark'
-  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+const JAPAN = [[30.5, 128.5], [45.8, 146.5]];
+function addBase(m){ // 地理院タイル（淡色地図）。読み込めない場合は OpenStreetMap に自動で切替
+  const gsi = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {maxZoom:12, maxNativeZoom:18,
+    attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>'}).addTo(m);
+  let errs = 0, ok = 0;
+  gsi.on('tileload', () => ok++);
+  gsi.on('tileerror', () => { if(++errs >= 6 && ok === 0){ m.removeLayer(gsi);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:12,
+      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(m); } });
+}
 function initMap(){
   if(map || !window.L) return;
-  map = L.map('map', {zoomSnap:0.5, minZoom:3, maxBounds:[[G.lat0-6, G.lon0-10],[G.lat1+6, G.lon1+10]]}).setView([38, 137], 4.5);
-  L.tileLayer(tileUrl(), {attribution:'© OpenStreetMap contributors © CARTO', subdomains:'abcd', maxZoom:10}).addTo(map);
+  map = L.map('map', {zoomSnap:0.25, minZoom:3, maxBounds:[[G.lat0-4, G.lon0-6],[G.lat1+4, G.lon1+6]]}).fitBounds(JAPAN);
+  addBase(map);
+  map.createPane('fill'); map.getPane('fill').style.zIndex = 350; map.getPane('fill').style.mixBlendMode = 'multiply';
   map.createPane('iso'); map.getPane('iso').style.zIndex = 450;
   map.on('click', e => {
     const v = sampleAt(e.latlng.lat, e.latlng.lng); const L0 = LAYERS[$('mlayer').value];
@@ -470,7 +479,7 @@ function drawGrid(){
   for(const b of bands){
     if(!b.coordinates.length) continue;
     const c = b.value === -999 ? col(L0.lo - 1) : col(b.value + L0.step/2);
-    L.geoJSON(toGeo(b, U), {style:{stroke:false, fillColor:c, fillOpacity:0.55}, interactive:false}).addTo(gLayer);
+    L.geoJSON(toGeo(b, U), {pane:'fill', style:{stroke:false, fillColor:c, fillOpacity:0.75}, interactive:false}).addTo(gLayer);
   }
   const lab = (pts, text) => { const m = pts[Math.floor(pts.length/2)];
     L.marker(m, {icon:L.divIcon({className:'lbl', html:esc(text), iconSize:null}), interactive:false, pane:'iso'}).addTo(gLayer); };
@@ -564,14 +573,14 @@ function sVal(p, i, mode){
 }
 function sScale(mode){ // 期間を通した最大値で棒の高さを固定（アニメーション時に比較しやすく）
   if(S.scale[mode]) return S.scale[mode];
-  let mx = 0;
-  for(let i = S.now; i < S.times.length; i += 3) for(const p of S.pts){ const v = sVal(p, i, mode); mx = Math.max(mx, v.s || 0); }
-  return S.scale[mode] = Math.max(mode === 'depth' ? 50 : 10, mx);
+  let mx = 0, rx = 0; // 降雪と雨は別々の目盛り
+  for(let i = S.now; i < S.times.length; i += 3) for(const p of S.pts){ const v = sVal(p, i, mode); mx = Math.max(mx, v.s || 0); rx = Math.max(rx, v.r || 0); }
+  return S.scale[mode] = {s: Math.max(mode === 'depth' ? 50 : 10, mx), r: Math.max(20, rx)};
 }
 function initSnowMap(){
   if(smap || !window.L) return;
-  smap = L.map('smap', {zoomSnap:0.5, minZoom:4, maxBounds:[[22,118],[50,156]]}).setView([37.5, 137.5], 5);
-  L.tileLayer(tileUrl(), {attribution:'© OpenStreetMap contributors © CARTO', subdomains:'abcd', maxZoom:10}).addTo(smap);
+  smap = L.map('smap', {zoomSnap:0.25, minZoom:4, maxBounds:[[22,118],[50,156]]}).fitBounds(JAPAN);
+  addBase(smap);
   const H = 150;
   sMarks = SPTS.map((q,k) => {
     const html = `<div class="sbw"><span class="sbl"></span><div class="sbb"><div class="sbs"></div><div class="sbr"></div></div><div class="sbd"></div></div>`;
@@ -590,13 +599,13 @@ function drawSnow(){
   $('sspan').textContent = mode === 'depth' ? 'この時刻の予想積雪深（モデル値）'
     : mode === 'cum' ? `現在（${fmt(S.times[S.now])}）からこの時刻までの合計`
     : `${fmt(S.times[Math.max(0, i - +mode)])} 〜 ${fmt(t)} の${mode}時間合計`;
-  const mx = sScale(mode), px = 110/mx, showAll = smap.getZoom() >= 6;
-  $('sscale').textContent = `棒の最大 = ${f1(mx)}${mode === 'depth' ? 'cm' : ''}`;
+  const sc = sScale(mode), mx = sc.s, px = 110/mx, rpx = 60/sc.r, showAll = smap.getZoom() >= 6;
+  $('sscale').textContent = mode === 'depth' ? `棒の最大 = ${f1(mx)}cm` : `棒の最大: 雪 ${f1(mx)}cm・雨 ${f1(sc.r)}mm`;
   const vals = S.pts.map(p => sVal(p, i, mode));
   const lk = key();
   sMarks.forEach((m,k) => {
     const el = m.getElement(); if(!el) return; const v = vals[k];
-    const hs = (v.s||0) >= 0.05 ? Math.max(2, v.s*px) : 0, hr = mode !== 'depth' && (v.r||0) >= 0.05 ? Math.min(120, Math.max(2, v.r*px)) : 0;
+    const hs = (v.s||0) >= 0.05 ? Math.max(2, v.s*px) : 0, hr = mode !== 'depth' && (v.r||0) >= 0.5 ? Math.max(2, v.r*rpx) : 0;
     const bs = el.querySelector('.sbs'), br = el.querySelector('.sbr');
     bs.style.height = hs + 'px'; bs.style.visibility = hs ? 'visible' : 'hidden';
     br.style.height = hr + 'px'; br.style.visibility = hr ? 'visible' : 'hidden';
@@ -631,6 +640,6 @@ if(io){ io.observe($('snowmap')); io.observe($('map').closest('section')); $('ma
 else { seen.snowmap = seen.coldmap = true; loadSnowMap(); loadGrid(); }
 
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { map && map.invalidateSize(); smap && smap.invalidateSize(); }, 200); });
-setInterval(() => { for(const k in snowCache) delete snowCache[k]; for(const k in gridCache) delete gridCache[k]; load(); if(seen.snowmap) loadSnowMap(); }, 60*60*1000); // 1時間ごとに自動更新
+setInterval(() => { for(const k in snowCache) delete snowCache[k]; for(const k in gridCache) delete gridCache[k]; load(); if(seen.snowmap) loadSnowMap(); }, 3*60*60*1000); // 3時間ごとに自動更新（モデルの更新は6時間毎）
 load();
 }
