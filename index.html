@@ -257,13 +257,14 @@ footer a{color:var(--accent)}
 </main>
 
 <footer><div class="wrap">
-  <p>データ: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（ECMWF, NOAA GFS, 気象庁 GSM/MSM, DWD ICON, ECCC GEM を配信）CC BY 4.0。地図: 地理院タイル（国土地理院）、© OpenStreetMap contributors。</p>
+  <p>地点検索: 内蔵スキー場一覧・<a href="https://maps.gsi.go.jp/" target="_blank" rel="noopener">国土地理院</a>・<a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap Nominatim</a>。データ: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（ECMWF, NOAA GFS, 気象庁 GSM/MSM, DWD ICON, ECCC GEM を配信）CC BY 4.0。地図: 地理院タイル（国土地理院）、© OpenStreetMap contributors。</p>
   <p>降雪量はモデルの値（降水量から換算、雪水比 約1cm/mm）。積雪深はECMWF/GFS/ICON等が出力するモデル積雪で、実際の積雪とずれることがあります。実測値を入力すると増減分のみをモデルから適用します。雨雪判別は地上気温と湿度による降雪確率式 p = 1/(1+exp(−22+2.7T+0.2RH)) を使用。防災上の判断は気象庁の発表を確認してください。</p>
 </div></footer>
 
 <script src="lib/chart.umd.min.js"></script>
 <script src="lib/leaflet.js"></script>
 <script src="lib/d3.min.js"></script>
+<script src="resorts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

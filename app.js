@@ -2,7 +2,8 @@
 {
 'use strict';
 const API = 'https://api.open-meteo.com/v1/forecast';
-const GEO = 'https://geocoding-api.open-meteo.com/v1/search';
+const GSI = 'https://msearch.gsi.go.jp/address-search/AddressSearch';
+const NOM = 'https://nominatim.openstreetmap.org/search';
 const MODELS = [
   {id:'ecmwf_ifs025', name:'ECMWF', color:'#1565c0'},
   {id:'gfs_seamless', name:'GFS', color:'#e65100'},
@@ -44,22 +45,60 @@ $('models').addEventListener('change', () => {
 });
 $('elev').value = loc.elev ?? '';
 
+/* ---------- 地点検索: 内蔵スキー場一覧 → 国土地理院 住所検索 → OpenStreetMap ---------- */
+const norm = t => String(t).normalize('NFKC').toLowerCase()
+  .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)) // カタカナ→ひらがな
+  .replace(/[\s・･.\-‐－]/g, '');
+const strip = t => t.replace(/(すきーじょう|すのーりぞーと|すきーりぞーと|すのーぱーく|すきーぱーく|りぞーと|スキー場)$/, '');
+const PREF = /(北海道|東京都|京都府|大阪府|.{2,3}県)/;
+const SKIP = new Set(['amenity','shop','office','craft','building','healthcare','emergency','club','man_made','power','highway']);
+function searchResorts(q){
+  const n = strip(norm(q)); if(!n) return [];
+  return RESORTS.filter(r => norm(r[0]).includes(n) || r[1].includes(n))
+    .map(r => ({name:r[0], sub:`${r[4]}・スキー場`, lat:r[2], lon:r[3], ski:true}));
+}
+async function searchGSI(q){
+  try{
+    const j = await getJSON(`${GSI}?q=${encodeURIComponent(q)}`, 1);
+    const all = (Array.isArray(j) ? j : []).map(f => ({name:f.properties.title, lat:+f.geometry.coordinates[1].toFixed(4), lon:+f.geometry.coordinates[0].toFixed(4)}));
+    const addr = all.filter(r => PREF.test(r.name)).slice(0, 6).map(r => ({...r, sub:'住所（国土地理院）'}));
+    const feat = all.filter(r => !PREF.test(r.name)).slice(0, 3).map(r => ({...r, sub:'地名・山・川など（国土地理院）'})); // 沢や岩などは3件まで
+    return [...addr, ...feat];
+  }catch(e){ return []; }
+}
+async function searchOSM(q){
+  try{
+    const p = new URLSearchParams({q, format:'jsonv2', countrycodes:'jp', 'accept-language':'ja', limit:10});
+    const j = await getJSON(`${NOM}?${p}`, 1);
+    return (Array.isArray(j) ? j : []).filter(r => !SKIP.has(r.category)).map(r => {
+      const ski = r.type === 'ski_resort' || r.type === 'winter_sports' || r.category === 'aerialway';
+      const pref = (r.display_name.match(PREF) || [''])[0];
+      return {name:r.name || r.display_name.split(',')[0], sub:`${pref}${ski ? '・スキー場' : ''}（OpenStreetMap）`, lat:+(+r.lat).toFixed(4), lon:+(+r.lon).toFixed(4), ski};
+    }).sort((a,b) => b.ski - a.ski);
+  }catch(e){ return []; }
+}
+const near = (a, b) => Math.abs(a.lat - b.lat) < 0.02 && Math.abs(a.lon - b.lon) < 0.02;
 $('sf').addEventListener('submit', async e => {
   e.preventDefault();
   const q = $('q').value.trim(); if(!q) return;
+  const own = searchResorts(q);
   $('results').innerHTML = '<div>検索中…</div>';
-  try{
-    const r = await fetch(`${GEO}?name=${encodeURIComponent(q)}&count=8&language=ja&format=json`);
-    const j = await r.json();
-    const list = j.results || [];
-    if(!list.length){ $('results').innerHTML = '<div>見つかりませんでした</div>'; return; }
-    $('results').innerHTML = list.map((g,i) => `<button type="button" data-i="${i}">${esc(g.name)}　<span style="opacity:.7">${esc([g.admin1,g.country].filter(Boolean).join(' / '))}・標高${esc(g.elevation ?? '?')}m</span></button>`).join('');
-    $('results').onclick = ev => {
-      const b = ev.target.closest('button'); if(!b) return;
-      const g = list[+b.dataset.i]; $('results').innerHTML = '';
-      setLoc({name:g.name + (g.admin1 ? `（${g.admin1}）` : ''), lat:g.latitude, lon:g.longitude});
-    };
-  }catch(err){ $('results').innerHTML = `<div class="err">検索に失敗しました: ${esc(err.message)}</div>`; }
+  let ext = [];
+  const tries = [q];
+  if(!own.length && !/スキー|すきー|ski/i.test(q) && q.length <= 8) tries.push(q + ' スキー場'); // 「かぐら」→「かぐら スキー場」も探す
+  const [g, ...o] = await Promise.all([searchGSI(q), ...tries.map(searchOSM)]);
+  const exact = g.filter(r => r.name.endsWith(q)); // 市町村名などの完全一致を最優先
+  ext = [...exact, ...o.flat().filter(r => r.ski), ...g.filter(r => !exact.includes(r)), ...o.flat().filter(r => !r.ski)];
+  const list = [];
+  for(const r of [...own, ...ext]) if(!list.some(x => near(x, r) || (x.name === r.name && Math.abs(x.lat - r.lat) < 0.1))) list.push(r);
+  const show = list.slice(0, 8);
+  if(!show.length){ $('results').innerHTML = '<div>見つかりませんでした。漢字やカタカナ、「〇〇スキー場」などでもお試しください。</div>'; return; }
+  $('results').innerHTML = show.map((r,i) => `<button type="button" data-i="${i}">${esc(r.name)}　<span style="opacity:.7">${esc(r.sub)}</span></button>`).join('');
+  $('results').onclick = ev => {
+    const b = ev.target.closest('button'); if(!b) return;
+    const r = show[+b.dataset.i]; $('results').innerHTML = '';
+    setLoc({name:r.name, lat:r.lat, lon:r.lon});
+  };
 });
 $('geo').addEventListener('click', () => {
   if(!navigator.geolocation){ status('この環境では現在地を取得できません', true); return; }
