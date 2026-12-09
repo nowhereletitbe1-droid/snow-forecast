@@ -132,13 +132,50 @@ async function getJSON(url, tries = 2){
   }
   throw last;
 }
-function fetchModel(id){
-  const p = new URLSearchParams({latitude:loc.lat, longitude:loc.lon, hourly:HV.join(','), models:id,
-    past_days:2, forecast_days:11, timezone:'auto', wind_speed_unit:'ms'});
-  if(loc.elev != null) p.set('elevation', loc.elev);
-  return getJSON(`${API}?${p}`);
+/* 複数モデルを models=a,b,c の1リクエストで取得し、モデル別に分ける。
+   応答の変数名は「変数名_モデルID」になる（1モデルだけのときは接尾辞なし）。 */
+function splitModels(o, ids, vars){
+  const out = {}, errors = {};
+  for(const id of ids){
+    const hourly = {time: o.hourly.time};
+    for(const v of vars) hourly[v] = o.hourly[v+'_'+id] ?? (ids.length === 1 ? o.hourly[v] : null) ?? null;
+    // 結合リクエストでは、データの無いモデルもエラーにならず全て null で返る
+    if(vars.every(v => !hourly[v] || hourly[v].every(x => x == null))) errors[id] = new Error('データなし');
+    else out[id] = {...o, hourly};
+  }
+  return {out, errors};
+}
+async function fetchModels(base, ids, vars){ // 戻り値: {data: [地点ごとの {モデルID: 応答}], errors: {モデルID: Error}}
+  const once = async list => {
+    const p = new URLSearchParams(base); p.set('hourly', vars.join(',')); p.set('models', list.join(','));
+    const j = await getJSON(`${API}?${p}`);
+    return (Array.isArray(j) ? j : [j]).map(o => splitModels(o, list, vars));
+  };
+  let parts;
+  try{ parts = await once(ids); }
+  catch(e){
+    // 通信不可・回数上限は個別に取り直しても同じなのでそのまま返す。それ以外（一部モデルが原因の400など）はモデル別に再取得
+    if(ids.length === 1 || e.message === 'NETWORK' || /limit/i.test(e.message)) return {data: [], errors: Object.fromEntries(ids.map(id => [id, e]))};
+    const res = await Promise.allSettled(ids.map(id => once([id])));
+    const errors = {}; let data = null;
+    res.forEach((r, k) => {
+      if(r.status === 'rejected'){ errors[ids[k]] = r.reason; return; }
+      data = data || r.value.map(() => ({}));
+      r.value.forEach((x, i) => { Object.assign(data[i], x.out); Object.assign(errors, x.errors); });
+    });
+    return {data: data || [], errors};
+  }
+  const errors = {};
+  parts.forEach(x => Object.assign(errors, x.errors));
+  return {data: parts.map(x => x.out), errors};
+}
+function pointBase(){
+  const p = {latitude:loc.lat, longitude:loc.lon, past_days:2, forecast_days:11, timezone:'auto', wind_speed_unit:'ms'};
+  if(loc.elev != null) p.elevation = loc.elev;
+  return p;
 }
 function why(errs){
+  if(!errs.length) return 'データを取得できませんでした（モデルのデータがありません）';
   if(errs.every(e => e.message === 'NETWORK'))
     return '気象データのサーバーに接続できませんでした。アプリ内のファイルプレビュー画面では外部通信が遮断されるため表示できません。ファイルをダウンロードして Chrome や Safari などのブラウザで開いてください。オフラインの場合は通信状態を確認してください。';
   const m = errs.find(e => e.message !== 'NETWORK');
@@ -148,9 +185,11 @@ function why(errs){
 async function load(){
   $('obs').value = store.get('obs.'+key(), '');
   status(`${loc.name} の予報を取得中…`);
-  const res = await Promise.allSettled(MODELS.map(m => fetchModel(m.id)));
-  let raw = {}; const fails = [], errs = [];
-  res.forEach((r,i) => { if(r.status === 'fulfilled') raw[MODELS[i].id] = r.value; else { fails.push(MODELS[i].name); errs.push(r.reason); } });
+  const ids = MODELS.map(m => m.id);
+  const {data, errors} = await fetchModels(pointBase(), ids, HV); // 5モデルを1回のリクエストで取得
+  const raw = data[0] || {};
+  const fails = ids.filter(id => !raw[id]).map(id => MODELS.find(m => m.id === id).name);
+  const errs = Object.values(errors);
   if(!Object.keys(raw).length){
     const cached = store.get('cache', null);
     if(cached && cached.k === key()){
@@ -590,16 +629,20 @@ const SPTS = [ // 北海道・東北・関東・甲信越・北陸・東海の�
 const SV = ['snowfall','rain','snow_depth'];
 const snowCache = {};
 let smap = null, sMarks = [], S = null, sIdx = 0, sPlay = null;
-async function fetchSnowModel(model){
-  const out = [];
+async function fetchSnowModels(ids){ // 100地点ずつ、全モデルを1リクエストで取得 → {モデルID: [地点ごと {time, snowfall, rain, snow_depth}]}
+  const by = Object.fromEntries(ids.map(id => [id, []])), errors = {};
+  const base = {past_days:2, forecast_days:11, timezone:'Asia/Tokyo'};
   for(let k = 0; k < SPTS.length; k += 100){ // URLが長くなりすぎないよう100地点ずつ
     const c = SPTS.slice(k, k+100);
-    const p = new URLSearchParams({latitude:c.map(q => q[1]).join(','), longitude:c.map(q => q[2]).join(','),
-      hourly:SV.join(','), models:model, past_days:2, forecast_days:11, timezone:'Asia/Tokyo'});
-    const j = await getJSON(`${API}?${p}`);
-    for(const o of (Array.isArray(j) ? j : [j])){ const r = {time:o.hourly.time}; for(const v of SV) r[v] = o.hourly[v] ?? o.hourly[v+'_'+model] ?? []; out.push(r); }
+    const {data, errors: e} = await fetchModels({...base, latitude:c.map(q => q[1]).join(','), longitude:c.map(q => q[2]).join(',')}, ids, SV);
+    Object.assign(errors, e);
+    for(const id of ids){
+      if(!by[id]) continue;
+      if(data.length !== c.length || data.some(d => !d[id])){ delete by[id]; continue; } // 一部の地点で欠けたモデルは使わない
+      for(const d of data){ const h = d[id].hourly; by[id].push({time:h.time, ...Object.fromEntries(SV.map(v => [v, h[v] || []]))}); }
+    }
   }
-  return out;
+  return {by, errors};
 }
 async function loadSnowMap(){
   initSnowMap();
@@ -611,9 +654,9 @@ async function loadSnowMap(){
   if(!snowCache[sel]){
     $('sstat').textContent = `${SPTS.length}地点の予報データを取得中…`;
     const ids = sel === 'avg' ? MODELS.map(m => m.id) : [sel];
-    const res = await Promise.allSettled(ids.map(fetchSnowModel));
-    const ok = res.filter(r => r.status === 'fulfilled').map(r => r.value);
-    if(!ok.length){ $('sstat').textContent = why(res.map(r => r.reason)); return; }
+    const {by, errors} = await fetchSnowModels(ids);
+    const ok = Object.values(by);
+    if(!ok.length){ const e = Object.values(errors); $('sstat').textContent = e.length ? why(e) : 'データを取得できませんでした'; return; }
     const times = ok[0][0].time;
     const pts = SPTS.map((_,k) => {
       const o = {};
